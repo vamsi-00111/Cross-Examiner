@@ -1,0 +1,17 @@
+[project]
+name = "crossexam"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain==1.4.6",
+    "langchain-core==1.6.12",
+    "openpyxl==3.1.5",
+    "pandas==3.0.6",
+    "pillow==12.3.0",
+    "pydantic==2.14.1",
+    "pymupdf>=2.2",
+    "pypdf==6.21.1",
+    "pypdfium2==5.14.0",
+]
