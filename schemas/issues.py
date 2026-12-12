@@ -1,109 +1,175 @@
 
+from datetime import datetime
+from decimal import Decimal
 from enum import Enum
-from datetime import datetime, timezone
-from pydantic import Field
-from .common import Schema, IssueSeverity
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+from schemas import (
+    PurchaseOrder,
+    LorryReceipt,
+    PackingList,
+    TaxInvoice,
+    QualityCertificate,
+    CreditNote,
+    DebitNote,
+    GoodsReceiptNote,
+    EwayBill,
+    EInvoice,
+)
 
 
-class IssueStatus(str, Enum):
-    OPEN = "open"
-    RESOLVED = "resolved"
-    ACCEPTED = "accepted"
+# =========================================================
+# DOCUMENT UNION
+# =========================================================
+
+DocumentSchema = Annotated[
+    PurchaseOrder
+    | LorryReceipt
+    | PackingList
+    | TaxInvoice
+    | QualityCertificate
+    | CreditNote
+    | DebitNote
+    | GoodsReceiptNote
+    | EwayBill
+    | EInvoice,
+    Field(discriminator="doc_type"),
+]
 
 
-class Issue(Schema):
-    issue_id: str
+# =========================================================
+# ISSUE ENUMS
+# =========================================================
 
-    file_name: str
-    field_name: str
-    reason: str
+class IssueSeverity(str, Enum):
+    INFO = "info"
+    WARNING = "warning"
+    BLOCKER = "blocker"
 
-    document_id: str | None = None
-    extracted_value: str | None = None
+
+class IssueCategory(str, Enum):
+    MISSING_DOCUMENT = "missing_document"
+    MISSING_FIELD = "missing_field"
+    DATA_MISMATCH = "data_mismatch"
+    QUANTITY_MISMATCH = "quantity_mismatch"
+    PRICE_MISMATCH = "price_mismatch"
+    TAX_MISMATCH = "tax_mismatch"
+    DUPLICATE_DOCUMENT = "duplicate_document"
+    INVALID_DOCUMENT = "invalid_document"
+    DATE_MISMATCH = "date_mismatch"
+    SUPPLIER_MISMATCH = "supplier_mismatch"
+    TRANSPORT_MISMATCH = "transport_mismatch"
+    QUALITY_ISSUE = "quality_issue"
+    OTHER = "other"
+
+
+# =========================================================
+# PROOF / EVIDENCE
+# =========================================================
+
+class IssueProof(BaseModel):
+    document_type: str
+    document_number: str | None = None
+
+    field_name: str | None = None
+
+    # Value found in the document
+    actual_value: str | None = None
+
+    # Value expected from another document or rule
     expected_value: str | None = None
 
-    severity: IssueSeverity = IssueSeverity.WARNING
-    status: IssueStatus = IssueStatus.OPEN
+    # Supporting source information
+    page_number: int | None = None
+    source_text: str | None = None
 
-    detected_by: str = "schema_validator"
+    explanation: str | None = None
+
+
+# =========================================================
+# ISSUE SCHEMA
+# =========================================================
+
+class ValidationIssue(BaseModel):
+    issue_id: str = Field(
+        default_factory=lambda: str(uuid4())
+    )
+
+    category: IssueCategory
+    severity: IssueSeverity
+
+    title: str
+    description: str
+
+    # Documents responsible for this issue
+    related_documents: list[str] = Field(
+        default_factory=list
+    )
+
+    # Evidence supporting the issue
+    proof: list[IssueProof] = Field(
+        default_factory=list
+    )
+
+    # Recommended next step
+    suggested_action: str | None = None
+
+    requires_human_review: bool = False
+
+    detected_at: datetime = Field(
+        default_factory=datetime.utcnow
+    )
+
+
+# =========================================================
+# DOCUMENT PACK STATUS
+# =========================================================
+
+class PackStatus(str, Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    NEEDS_REVIEW = "needs_review"
+    BLOCKED = "blocked"
+    APPROVED = "approved"
+
+
+# =========================================================
+# COMPLETE DOCUMENT PACK
+# =========================================================
+
+class DocumentPack(BaseModel):
+
+    pack_id: str = Field(
+        default_factory=lambda: str(uuid4())
+    )
+
+    reference_number: str | None = None
+
+    # All documents belonging to this transaction
+    documents: list[DocumentSchema] = Field(
+        default_factory=list
+    )
+
+    # Issues discovered during cross-document validation
+    issues: list[ValidationIssue] = Field(
+        default_factory=list
+    )
+
+    status: PackStatus = PackStatus.PENDING
 
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
+        default_factory=datetime.utcnow
     )
 
-
-class FileValidationResult(Schema):
-    file_name: str
-
-    has_issues: bool
-    issues: list[Issue] = Field(default_factory=list)
-
-    summary: str
-    validated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow
     )
 
+    # Overall validation information
+    validation_completed: bool = False
 
-
-class IssueCollection(Schema):
-    issues: list[Issue] = Field(default_factory=list)
-
-    def add(self, issue: Issue) -> None:
-        self.issues.append(issue)
-
-    def add_many(self, issues: list[Issue]) -> None:
-        self.issues.extend(issues)
-
-    def get_by_file(self, file_name: str) -> list[Issue]:
-        return [
-            issue
-            for issue in self.issues
-            if issue.file_name == file_name
-        ]
-
-    def get_by_status(self, status: IssueStatus) -> list[Issue]:
-        return [
-            issue
-            for issue in self.issues
-            if issue.status == status
-        ]
-
-    def get_by_severity(
-        self, severity: IssueSeverity
-    ) -> list[Issue]:
-        return [
-            issue
-            for issue in self.issues
-            if issue.severity == severity
-        ]
-
-    def resolve(self, issue_id: str) -> bool:
-        for issue in self.issues:
-            if issue.issue_id == issue_id:
-                issue.status = IssueStatus.RESOLVED
-                return True
-
-        return False
-
-    def accept(self, issue_id: str) -> bool:
-        for issue in self.issues:
-            if issue.issue_id == issue_id:
-                issue.status = IssueStatus.ACCEPTED
-                return True
-
-        return False
-
-    @property
-    def has_open_issues(self) -> bool:
-        return any(
-            issue.status == IssueStatus.OPEN
-            for issue in self.issues
-        )
-
-    @property
-    def total_count(self) -> int:
-        return len(self.issues)
-
-    def __len__(self) -> int:
-        return len(self.issues)
-
+    total_documents: int = 0
+    total_issues: int = 0
