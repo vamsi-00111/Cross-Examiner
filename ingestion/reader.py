@@ -166,8 +166,92 @@ def get_json_sections(data):
     return sections
 
 
+def normalize_eway_bill_content(data: dict) -> dict:
+    """Convert raw E-Way Bill JSON fields into CrossExam's canonical names."""
+
+    vehicle_details = data.get("VehiclListDetails") or []
+    vehicle_number = None
+
+    if vehicle_details and isinstance(vehicle_details[0], dict):
+        vehicle_number = vehicle_details[0].get("vehicleNo")
+
+    raw_items = data.get("itemList") or []
+
+    lines = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+
+        lines.append({
+            "hsn_code": item.get("hsnCode"),
+            "item_code": item.get("hsnCode"),
+            "quantity": item.get("quantity"),
+            "unit": item.get("qtyUnit"),
+            "taxable_value": item.get("taxableAmount"),
+        })
+
+    return {
+        "eway_bill_number": data.get("ewbNo"),
+        "generated_date": data.get("ewayBillDate"),
+        "valid_until": data.get("validUpto"),
+        "invoice_number": data.get("docNo"),
+        "document_type": data.get("docType"),
+        "from_gstin": data.get("fromGstin"),
+        "to_gstin": data.get("toGstin"),
+        "total_value": data.get("totInvValue"),
+        "vehicle_number": vehicle_number,
+        "lines": lines,
+    }
+
+
+def normalize_einvoice_content(data: dict) -> dict:
+    """
+    Convert raw E-Invoice JSON into CrossExam's canonical structure.
+
+    Add field mappings here based on the actual E-Invoice JSON schema
+    and the fields expected by your validators.
+    """
+
+    transaction = data.get("TranDtls") or {}
+    document = data.get("DocDtls") or {}
+    seller = data.get("SellerDtls") or {}
+    buyer = data.get("BuyerDtls") or {}
+    values = data.get("ValDtls") or {}
+
+    raw_items = data.get("ItemList") or []
+
+    lines = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+
+        lines.append({
+            "hsn_code": item.get("HsnCd"),
+            "item_code": item.get("PrdDesc"),
+            "description": item.get("PrdDesc"),
+            "quantity": item.get("Qty"),
+            "unit": item.get("Unit"),
+            "unit_price": item.get("UnitPrice"),
+            "taxable_value": item.get("AssAmt"),
+            "gst_rate": item.get("GstRt"),
+            "total_amount": item.get("TotItemVal"),
+        })
+
+    return {
+        "invoice_number": document.get("No"),
+        "invoice_date": document.get("Dt"),
+        "invoice_type": document.get("Typ"),
+        "supplier_gstin": seller.get("Gstin"),
+        "buyer_gstin": buyer.get("Gstin"),
+        "total_value": values.get("TotInvVal"),
+        "taxable_value": values.get("AssVal"),
+        "transaction_details": transaction,
+        "lines": lines,
+    }
+
+
 def read_json(file_path):
-    """Identify JSON document and save its classification."""
+    """Identify JSON document and normalize its content."""
 
     file_path = Path(file_path)
 
@@ -177,7 +261,7 @@ def read_json(file_path):
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object.")
 
-    # Check explicitly declared document type
+    # 1. Identify document type
     declared_type = data.get("document_type")
 
     if declared_type:
@@ -195,7 +279,6 @@ def read_json(file_path):
     else:
         sections = get_json_sections(data)
 
-        # E-Invoice structural indicators
         einvoice_indicators = {
             "trandtls",
             "docdtls",
@@ -205,7 +288,6 @@ def read_json(file_path):
             "valdtls",
         }
 
-        # Standalone E-Way Bill indicators
         eway_indicators = {
             "ewbno",
             "ewaybilldate",
@@ -235,23 +317,26 @@ def read_json(file_path):
                 f"Unknown JSON document. Detected sections: {sections}"
             )
 
-    # Add document type to JSON
-    data["document_type"] = document_type.value
+    # 2. Normalize based on document type
+    if document_type == DocumentType.EWAY_BILL:
+        content = normalize_eway_bill_content(data)
 
-    # Save classified JSON separately
-    output_path = file_path.with_name(
-        f"{file_path.stem}_classified.json"
-    )
+    elif document_type == DocumentType.E_INVOICE:
+        content = normalize_einvoice_content(data)
 
-    with open(output_path, "w", encoding="utf-8") as file:
-        json.dump(data, file, indent=4, ensure_ascii=False)
+    else:
+        raise ValueError(f"Unsupported document type: {document_type}")
 
+    # 3. Return document type and normalized content separately
     return FileExtraction(
-            file_name=file_path.name,
-            file_format=FileFormat.JSON,
-            needs_vision=False,
-            structured_output=data
-        )
+        file_name=file_path.name,
+        file_format=FileFormat.JSON,
+        needs_vision=False,
+        structured_output={
+            "document_type": document_type.value,
+            "content": content,
+        },
+    )
     
     
 
@@ -259,7 +344,9 @@ def read_json(file_path):
 
 
 # 5. Main dispatcher
-def extract_file_content(file_path: str, file_format: FileFormat) -> FileExtraction:
+def extract_file_content(file_path: str) -> FileExtraction:
+
+    file_format = detect_file_format(file_path)
 
     if file_format in {
         FileFormat.DIGITAL_PDF,
