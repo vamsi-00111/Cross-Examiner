@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # --- infrastructure ------------------------------------------------------
-    database_url: str = "postgresql+psycopg://crossexam:crossexam@localhost:5432/crossexam"
+    database_url: str = "postgresql+psycopg://vamsi:crossexam@localhost:5432/crossexam"
     redis_url: str = "redis://localhost:6379/0"
     enable_pgvector: bool = True
     embedding_dim: int = 768
